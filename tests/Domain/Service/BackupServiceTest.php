@@ -218,7 +218,7 @@ class BackupServiceTest extends TestCase
             }
         };
 
-        $summary = $backupService->backupAll(Carbon::parse('2026-11-01'));
+        $summary = $backupService->backupAll(Carbon::parse('2026-11-01'), true);
 
         $this->assertCount(1, $notified);
         $this->assertSame('oml', $notified[0]['config']->getLineTargetKey());
@@ -229,6 +229,26 @@ class BackupServiceTest extends TestCase
         $this->assertGreaterThan(0, $summary['details']['c1']['sizeBytes']);
         $this->assertTrue($notified[0]['results'][0]['success']);
         $this->assertTrue($notified[0]['results'][2]['skipped']);
+    }
+
+    public function testBackupAllDoesNotNotifyByDefault(): void
+    {
+        $commonConfig = new CommonConfig('test-bucket', '', 'oml');
+        /** @var ConfigRepositoryInterface&\PHPUnit\Framework\MockObject\MockObject $repoMock */
+        $repoMock = $this->createMock(ConfigRepositoryInterface::class);
+        $repoMock->method('getCommonConfig')->willReturn($commonConfig);
+        $repoMock->method('getBackupConfigs')->willReturn([]);
+        /** @var StorageServiceInterface&\PHPUnit\Framework\MockObject\MockObject $storageMock */
+        $storageMock = $this->createMock(StorageServiceInterface::class);
+        /** @var FirestoreClient&\PHPUnit\Framework\MockObject\MockObject $firestoreMock */
+        $firestoreMock = $this->createMock(FirestoreClient::class);
+        /** @var LineNotificationServiceInterface&\PHPUnit\Framework\MockObject\MockObject $lineMock */
+        $lineMock = $this->createMock(LineNotificationServiceInterface::class);
+        $lineMock->expects($this->never())->method('notify');
+
+        $backupService = new BackupService($repoMock, $storageMock, $firestoreMock, null, $lineMock);
+
+        $backupService->backupAll();
     }
 
     public function testFetchDataFromPathWithCollectionAndNestedSubcollections(): void
