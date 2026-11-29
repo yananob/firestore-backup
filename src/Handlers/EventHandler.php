@@ -56,7 +56,7 @@ class EventHandler
         $this->logger->info("Starting Firestore backup triggered by CloudEvent (ID: {$event->getId()}, Type: {$event->getType()})");
 
         try {
-            $results = $this->backupService->backupAll();
+            $results = $this->backupService->backupAll(null, true);
             $this->logger->info(sprintf(
                 "Backup completed: Total: %d, Success: %d, Failed: %d",
                 $results['total'],
