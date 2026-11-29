@@ -10,6 +10,7 @@ use App\Domain\Repository\ConfigRepositoryInterface;
 use App\Domain\Service\BackupService;
 use App\Domain\Service\LineNotificationServiceInterface;
 use App\Domain\Service\StorageServiceInterface;
+use App\Domain\Service\StreamingStorageServiceInterface;
 use ArrayIterator;
 use Carbon\Carbon;
 use Google\Cloud\Core\Iterator\ItemIterator;
@@ -86,6 +87,52 @@ class BackupServiceTest extends TestCase
         $this->assertSame('users/u1', $decoded['firestorePath']);
         $this->assertSame(2, $decoded['itemCount']);
         $this->assertArrayHasKey('u1', $decoded['data']);
+    }
+
+    public function testBackupSingleConfigStreamsFirestoreDataToGcs(): void
+    {
+        $backupConfig = new BackupConfig('c1', 'users-data', 'users');
+        $commonConfig = new CommonConfig('my-test-bucket', 'backups');
+        $repoMock = $this->createMock(ConfigRepositoryInterface::class);
+        $uploaded = [];
+        $storage = new class($uploaded) implements StorageServiceInterface, StreamingStorageServiceInterface {
+            /** @param array<int, string> $uploaded */
+            public function __construct(public array &$uploaded)
+            {
+            }
+
+            public function upload(string $bucket, string $objectPath, string $content): void
+            {
+            }
+
+            public function uploadStream(string $bucket, string $objectPath, mixed $stream): void
+            {
+                $this->uploaded[] = stream_get_contents($stream) ?: '';
+                fclose($stream);
+            }
+        };
+        $firestoreMock = $this->createMock(FirestoreClient::class);
+        $colRef = $this->createMock(CollectionReference::class);
+        $docSnapshot = $this->createMock(DocumentSnapshot::class);
+        $docRef = $this->createMock(DocumentReference::class);
+        $firestoreMock->expects($this->once())->method('collection')->with('users')->willReturn($colRef);
+        $docSnapshot->method('id')->willReturn('u1');
+        $docSnapshot->method('exists')->willReturn(true);
+        $docSnapshot->method('data')->willReturn(['name' => 'Alice']);
+        $docSnapshot->method('reference')->willReturn($docRef);
+        $docRef->method('collections')->willReturn($this->createItemIterator([]));
+        $colRef->method('documents')->willReturn([$docSnapshot]);
+
+        $service = new BackupService($repoMock, $storage, $firestoreMock);
+        $result = $service->backupSingleConfig($backupConfig, $commonConfig, Carbon::parse('2026-11-01'));
+
+        $this->assertTrue($result['success']);
+        $this->assertSame(1, $result['count']);
+        $this->assertCount(1, $uploaded);
+        $this->assertSame('{"configId":"c1","configName":"users-data","firestorePath":"users","exportedAt":"2026-11-01T00:00:00+00:00","data":{"u1":{"name":"Alice"}},"itemCount":1}', $uploaded[0]);
+        $decoded = json_decode($uploaded[0], true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(1, $decoded['itemCount']);
+        $this->assertSame('Alice', $decoded['data']['u1']['name']);
     }
 
     public function testBackupAllExecutesEnabledConfigs(): void
