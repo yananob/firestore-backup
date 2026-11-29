@@ -81,6 +81,10 @@ class BackupService
         $this->logger->info("Starting backup for '{$config->getName()}' (path: {$config->getFirestorePath()}) to gs://{$bucket}/{$targetGcsPath}");
 
         try {
+            if ($this->storageService instanceof StreamingStorageServiceInterface) {
+                return $this->backupSingleConfigToStream($config, $commonConfig, $backupDate, $targetGcsPath);
+            }
+
             $data = $this->fetchDataFromPath($config->getFirestorePath());
 
             $jsonContent = json_encode([
@@ -118,6 +122,174 @@ class BackupService
         }
     }
 
+    /**
+         * Firestoreのドキュメントを一時ストリームへ逐次JSON出力してバックアップします。
+         *
+         * @return array{success: bool, path: string, count: int, sizeBytes: int, error?: string}
+         */
+    private function backupSingleConfigToStream(
+            BackupConfig $config,
+            CommonConfig $commonConfig,
+            Carbon $backupDate,
+            string $targetGcsPath
+    ): array {
+            $bucket = $commonConfig->getBucket();
+            $stream = tmpfile();
+            if ($stream === false) {
+                throw new RuntimeException('バックアップ用の一時ストリームを作成できません。');
+            }
+
+            try {
+                $itemCount = $this->writeBackupJson($stream, $config, $backupDate);
+                $fileStats = fstat($stream);
+                if ($fileStats === false) {
+                    throw new RuntimeException('バックアップJSONのサイズを取得できません。');
+                }
+
+                rewind($stream);
+                $streamingStorage = $this->storageService;
+                if (!$streamingStorage instanceof StreamingStorageServiceInterface) {
+                    throw new RuntimeException('ストリームアップロードに対応していないストレージサービスです。');
+                }
+                $streamingStorage->uploadStream($bucket, $targetGcsPath, $stream);
+                $sizeBytes = $fileStats['size'];
+
+                $this->logger->info("Successfully backed up '{$config->getName()}' to gs://{$bucket}/{$targetGcsPath} ({$itemCount} items)");
+
+                return [
+                    'success' => true,
+                    'path' => sprintf('gs://%s/%s', $bucket, $targetGcsPath),
+                    'count' => $itemCount,
+                    'sizeBytes' => $sizeBytes,
+                ];
+            } finally {
+                fclose($stream);
+            }
+        }
+
+        /**
+         * @param resource $stream
+         */
+        private function writeBackupJson(mixed $stream, BackupConfig $config, Carbon $backupDate): int
+        {
+            $this->writeJson($stream, '{');
+            $metadata = [
+                'configId' => $config->getId(),
+                'configName' => $config->getName(),
+                'firestorePath' => $config->getFirestorePath(),
+                'exportedAt' => $backupDate->toIso8601String(),
+            ];
+            $first = true;
+            foreach ($metadata as $key => $value) {
+                $this->writeJsonField($stream, $key, $value, $first);
+            }
+            $this->writeJson($stream, ',"data":{');
+
+            $cleanPath = trim(trim($config->getFirestorePath()), '/');
+            $segments = $cleanPath === '' ? [] : explode('/', $cleanPath);
+            if ($cleanPath === '') {
+                $itemCount = 0;
+            } elseif (count($segments) % 2 === 1) {
+                $itemCount = $this->writeCollectionJson($stream, $this->firestoreClient->collection($cleanPath));
+            } else {
+                $docRef = $this->firestoreClient->document($cleanPath);
+                $snapshot = $docRef->snapshot();
+                $this->writeJson($stream, json_encode($snapshot->id(), JSON_THROW_ON_ERROR) . ':');
+                $this->writeDocumentJson($stream, $docRef, $snapshot);
+                $itemCount = 1;
+            }
+
+            $this->writeJson($stream, '},"itemCount":' . $itemCount . '}');
+            return $itemCount;
+        }
+
+        /**
+         * @param resource $stream
+         */
+        private function writeCollectionJson(mixed $stream, CollectionReference $colRef): int
+        {
+            $itemCount = 0;
+            $first = true;
+            foreach ($colRef->documents() as $doc) {
+                if (!$first) {
+                    $this->writeJson($stream, ',');
+                }
+                $first = false;
+                $this->writeJson($stream, json_encode($doc->id(), JSON_THROW_ON_ERROR) . ':');
+                $this->writeDocumentJson($stream, $doc->reference(), $doc);
+                $itemCount++;
+            }
+
+            return $itemCount;
+        }
+
+        /**
+         * ドキュメントをJSONオブジェクトとして書き込み、閉じ括弧を返します。
+         *
+         * @param resource $stream
+         */
+        private function writeDocumentJson(
+            mixed $stream,
+            DocumentReference $docRef,
+            ?DocumentSnapshot $snapshot = null
+        ): void {
+            $docSnapshot = $snapshot ?? $docRef->snapshot();
+            /** @var array<string, mixed> $docData */
+            $docData = $docSnapshot->exists() ? (array) $docSnapshot->data() : [];
+
+            $this->writeJson($stream, '{');
+            $first = true;
+            foreach ($docData as $key => $value) {
+                $this->writeJsonField($stream, (string) $key, $value, $first);
+            }
+
+            $subCollections = iterator_to_array($docRef->collections());
+            if ($subCollections !== []) {
+                $this->writeJson($stream, $first ? '"_collections":{' : ',"_collections":{');
+                $firstCollection = true;
+                foreach ($subCollections as $subCol) {
+                    if (!$firstCollection) {
+                        $this->writeJson($stream, ',');
+                    }
+                    $firstCollection = false;
+                    $this->writeJson($stream, json_encode($subCol->id(), JSON_THROW_ON_ERROR) . ':');
+                    $this->writeCollectionJsonObject($stream, $subCol);
+                }
+                $this->writeJson($stream, '}');
+            }
+            $this->writeJson($stream, '}');
+        }
+
+        /**
+         * @param resource $stream
+         */
+        private function writeCollectionJsonObject(mixed $stream, CollectionReference $colRef): void
+        {
+            $this->writeJson($stream, '{');
+            $this->writeCollectionJson($stream, $colRef);
+            $this->writeJson($stream, '}');
+        }
+
+        /**
+         * @param resource $stream
+         */
+        private function writeJsonField(mixed $stream, string $key, mixed $value, bool &$first): void
+        {
+            if (!$first) {
+                $this->writeJson($stream, ',');
+            }
+            $first = false;
+            $this->writeJson($stream, json_encode($key, JSON_THROW_ON_ERROR) . ':');
+            $this->writeJson($stream, json_encode($value, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        }
+
+        /**
+         * @param resource $stream
+         */
+        private function writeJson(mixed $stream, string $content): void
+        {
+            fwrite($stream, $content);
+        }
     /**
      * 有効なすべてのバックアップ設定を実行します。
      *
