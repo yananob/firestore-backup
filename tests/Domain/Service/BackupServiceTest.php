@@ -108,6 +108,7 @@ class BackupServiceTest extends TestCase
             public function uploadStream(string $bucket, string $objectPath, mixed $stream): void
             {
                 $this->uploaded[] = stream_get_contents($stream) ?: '';
+                fclose($stream);
             }
         };
         $firestoreMock = $this->createMock(FirestoreClient::class);

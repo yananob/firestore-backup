@@ -163,7 +163,9 @@ class BackupService
                 'sizeBytes' => $sizeBytes,
             ];
         } finally {
-            fclose($stream);
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
         }
     }
 
