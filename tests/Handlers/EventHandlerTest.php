@@ -36,6 +36,7 @@ class EventHandlerTest extends TestCase
         $backupServiceMock = $this->createMock(BackupService::class);
         $backupServiceMock->expects($this->once())
             ->method('backupAll')
+            ->with(null, true)
             ->willReturn([
                 'total' => 2,
                 'success' => 2,

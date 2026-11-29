@@ -228,10 +228,6 @@ class HttpHandler
             }
 
             $result = $this->backupService->backupSingleConfig($config, $commonConfig);
-            $this->backupService->notifyResults($commonConfig, [[
-                'configName' => $config->getName(),
-                ...$result,
-            ]]);
             if ($result['success']) {
                 $msg = sprintf("バックアップ完了: %s (%d 件、%d bytes -> %s)", $config->getName(), $result['count'], $result['sizeBytes'], $result['path']);
                 return $this->redirectWithAlert($basePath, 'success', $msg);
@@ -242,7 +238,7 @@ class HttpHandler
         }
 
         // 全件実行
-        $results = $this->backupService->backupAll();
+        $results = $this->backupService->backupAll(null, false);
         $msg = sprintf(
             "一括バックアップ完了: 合計 %d 件 (成功: %d, 失敗: %d)",
             $results['total'],

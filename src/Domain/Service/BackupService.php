@@ -299,7 +299,7 @@ class BackupService
      * @param Carbon|null $date 基準日時
      * @return array{total: int, success: int, failed: int, details: array<string, array{success: bool, path: string, count: int, sizeBytes: int, error?: string}>}
      */
-    public function backupAll(?Carbon $date = null): array
+    public function backupAll(?Carbon $date = null, bool $sendLineNotification = false): array
     {
         $commonConfig = $this->configRepository->getCommonConfig();
         if ($commonConfig === null || $commonConfig->getBucket() === '') {
@@ -340,7 +340,9 @@ class BackupService
             }
         }
 
-        $this->notifyResults($commonConfig, $notificationResults);
+        if ($sendLineNotification) {
+            $this->notifyResults($commonConfig, $notificationResults);
+        }
 
         return [
             'total' => count($results),
