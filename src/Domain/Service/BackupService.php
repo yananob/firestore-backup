@@ -123,55 +123,55 @@ class BackupService
     }
 
     /**
-         * Firestoreのドキュメントを一時ストリームへ逐次JSON出力してバックアップします。
-         *
-         * @return array{success: bool, path: string, count: int, sizeBytes: int, error?: string}
-         */
+     * Firestoreのドキュメントを一時ストリームへ逐次JSON出力してバックアップします。
+     *
+     * @return array{success: bool, path: string, count: int, sizeBytes: int, error?: string}
+     */
     private function backupSingleConfigToStream(
-            BackupConfig $config,
-            CommonConfig $commonConfig,
-            Carbon $backupDate,
-            string $targetGcsPath
+        BackupConfig $config,
+        CommonConfig $commonConfig,
+        Carbon $backupDate,
+        string $targetGcsPath
     ): array {
-            $bucket = $commonConfig->getBucket();
-            $stream = tmpfile();
-            if ($stream === false) {
-                throw new RuntimeException('バックアップ用の一時ストリームを作成できません。');
-            }
-
-            try {
-                $itemCount = $this->writeBackupJson($stream, $config, $backupDate);
-                $fileStats = fstat($stream);
-                if ($fileStats === false) {
-                    throw new RuntimeException('バックアップJSONのサイズを取得できません。');
-                }
-
-                rewind($stream);
-                $streamingStorage = $this->storageService;
-                if (!$streamingStorage instanceof StreamingStorageServiceInterface) {
-                    throw new RuntimeException('ストリームアップロードに対応していないストレージサービスです。');
-                }
-                $streamingStorage->uploadStream($bucket, $targetGcsPath, $stream);
-                $sizeBytes = $fileStats['size'];
-
-                $this->logger->info("Successfully backed up '{$config->getName()}' to gs://{$bucket}/{$targetGcsPath} ({$itemCount} items)");
-
-                return [
-                    'success' => true,
-                    'path' => sprintf('gs://%s/%s', $bucket, $targetGcsPath),
-                    'count' => $itemCount,
-                    'sizeBytes' => $sizeBytes,
-                ];
-            } finally {
-                fclose($stream);
-            }
+        $bucket = $commonConfig->getBucket();
+        $stream = tmpfile();
+        if ($stream === false) {
+            throw new RuntimeException('バックアップ用の一時ストリームを作成できません。');
         }
 
-        /**
+        try {
+            $itemCount = $this->writeBackupJson($stream, $config, $backupDate);
+            $fileStats = fstat($stream);
+            if ($fileStats === false) {
+                throw new RuntimeException('バックアップJSONのサイズを取得できません。');
+            }
+
+            rewind($stream);
+            $streamingStorage = $this->storageService;
+            if (!$streamingStorage instanceof StreamingStorageServiceInterface) {
+                throw new RuntimeException('ストリームアップロードに対応していないストレージサービスです。');
+            }
+            $streamingStorage->uploadStream($bucket, $targetGcsPath, $stream);
+            $sizeBytes = $fileStats['size'];
+
+            $this->logger->info("Successfully backed up '{$config->getName()}' to gs://{$bucket}/{$targetGcsPath} ({$itemCount} items)");
+
+            return [
+                'success' => true,
+                'path' => sprintf('gs://%s/%s', $bucket, $targetGcsPath),
+                'count' => $itemCount,
+                'sizeBytes' => $sizeBytes,
+            ];
+        } finally {
+            fclose($stream);
+        }
+    }
+
+    /**
          * @param resource $stream
          */
-        private function writeBackupJson(mixed $stream, BackupConfig $config, Carbon $backupDate): int
-        {
+    private function writeBackupJson(mixed $stream, BackupConfig $config, Carbon $backupDate): int
+    {
             $this->writeJson($stream, '{');
             $metadata = [
                 'configId' => $config->getId(),
@@ -206,8 +206,8 @@ class BackupService
         /**
          * @param resource $stream
          */
-        private function writeCollectionJson(mixed $stream, CollectionReference $colRef): int
-        {
+    private function writeCollectionJson(mixed $stream, CollectionReference $colRef): int
+    {
             $itemCount = 0;
             $first = true;
             foreach ($colRef->documents() as $doc) {
@@ -224,7 +224,7 @@ class BackupService
         }
 
         /**
-         * ドキュメントをJSONオブジェクトとして書き込み、閉じ括弧を返します。
+         * ドキュメントをJSONオブジェクトとして書き込みます。
          *
          * @param resource $stream
          */
@@ -263,8 +263,8 @@ class BackupService
         /**
          * @param resource $stream
          */
-        private function writeCollectionJsonObject(mixed $stream, CollectionReference $colRef): void
-        {
+    private function writeCollectionJsonObject(mixed $stream, CollectionReference $colRef): void
+    {
             $this->writeJson($stream, '{');
             $this->writeCollectionJson($stream, $colRef);
             $this->writeJson($stream, '}');
@@ -273,8 +273,8 @@ class BackupService
         /**
          * @param resource $stream
          */
-        private function writeJsonField(mixed $stream, string $key, mixed $value, bool &$first): void
-        {
+    private function writeJsonField(mixed $stream, string $key, mixed $value, bool &$first): void
+    {
             if (!$first) {
                 $this->writeJson($stream, ',');
             }
@@ -286,10 +286,11 @@ class BackupService
         /**
          * @param resource $stream
          */
-        private function writeJson(mixed $stream, string $content): void
-        {
+    private function writeJson(mixed $stream, string $content): void
+    {
             fwrite($stream, $content);
-        }
+    }
+
     /**
      * 有効なすべてのバックアップ設定を実行します。
      *
